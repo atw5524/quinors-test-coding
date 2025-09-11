@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
 import SingleOrderForm from '@/components/Order-quinors/SingleOrderForm'
-import BulkOrderForm from '@/components/Order-quinors/BulkOrderForm'
+import BulkOrderForm from '@/components/Order-quinors/BulkOrder/BulkOrderForm'
 import OrderCompleteScreen from '@/components/Order-quinors/OrderCompleteScreen'
 
 interface OrderReceptionModalProps {
