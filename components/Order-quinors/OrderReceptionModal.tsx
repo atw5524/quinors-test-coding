@@ -184,15 +184,6 @@ export default function OrderReceptionModal({
               <div>
                 <h2 className="text-xl font-bold">주문 접수</h2>
                 <p className="text-sm opacity-90">
-                  {step === 1 ? (
-                    orderMode === 'single' 
-                      ? `'${selectedInternetId}' 계정으로 단일 접수`
-                      : additionalOrderType === 'sender'
-                        ? `'${selectedInternetId}' 계정으로 출발지 정보 활용 추가 접수`
-                        : additionalOrderType === 'receiver'
-                          ? `'${selectedInternetId}' 계정으로 도착지 정보 활용 추가 접수`
-                          : `'${selectedInternetId}' 계정으로 대량 접수`
-                  ) : '접수 완료'}
                 </p>
               </div>
             </div>

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { Upload, Download, FileSpreadsheet, AlertCircle, CheckCircle, X, Eye, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -22,8 +22,9 @@ interface DataValidation {
   formula1: string
 }
 
-// 엑셀 데이터 타입 정의
+// 엑셀 데이터 타입 정의 - 🎯 인터넷아이디 필드 추가 및 순서 변경
 interface ExcelRowData {
+  인터넷아이디: string  // 🎯 맨 앞으로 이동
   의뢰자명: string
   의뢰자연락처: string
   의뢰자부서: string
@@ -62,8 +63,9 @@ interface ExcelRowData {
   추가요청사항: string
 }
 
-// 파싱된 데이터 타입
+// 파싱된 데이터 타입 - 🎯 userId 필드 추가
 interface ParsedExcelData {
+  userId?: string  // 🎯 사용자 ID 추가
   clientInfo: ClientInfo
   senderList: AddressInfo[]
   receiverList: AddressInfo[]
@@ -83,6 +85,7 @@ interface ParsedExcelData {
       deliveryMethod: string
       speedType: string
       tripType: string
+      sfast: string
       isReservation: boolean
       reservationDate: string
       reservationTime: string
@@ -121,6 +124,68 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
   const [activeTab, setActiveTab] = useState<'excel' | 'text'>('excel')
   const [textInput, setTextInput] = useState('')
   const [textParsedData, setTextParsedData] = useState<ParsedExcelData | null>(null)
+  
+  // 🎯 현재 사용자 ID 상태 추가
+  const [currentUserId, setCurrentUserId] = useState<string>('')
+
+  // 🎯 사용자 ID 가져오기
+  useEffect(() => {
+    const getUserId = () => {
+      // 여러 방법으로 사용자 ID를 가져오기 시도
+      try {
+        // 1. localStorage에서 가져오기
+        const userFromStorage = localStorage.getItem('user')
+        if (userFromStorage) {
+          const userData = JSON.parse(userFromStorage)
+          if (userData.id || userData.userId || userData.username) {
+            const userId = userData.id || userData.userId || userData.username
+            setCurrentUserId(userId)
+            console.log('✅ localStorage에서 사용자 ID 획득:', userId)
+            return
+          }
+        }
+
+        // 2. sessionStorage에서 가져오기
+        const sessionUser = sessionStorage.getItem('user')
+        if (sessionUser) {
+          const userData = JSON.parse(sessionUser)
+          if (userData.id || userData.userId || userData.username) {
+            const userId = userData.id || userData.userId || userData.username
+            setCurrentUserId(userId)
+            console.log('✅ sessionStorage에서 사용자 ID 획득:', userId)
+            return
+          }
+        }
+
+        // 3. 쿠키에서 가져오기
+        const cookies = document.cookie.split(';')
+        for (let cookie of cookies) {
+          const [name, value] = cookie.trim().split('=')
+          if (name === 'userId' || name === 'user_id' || name === 'username') {
+            setCurrentUserId(decodeURIComponent(value))
+            console.log('✅ 쿠키에서 사용자 ID 획득:', decodeURIComponent(value))
+            return
+          }
+        }
+
+        // 4. 전역 상태나 컨텍스트에서 가져오기 (예시)
+        // const user = useAuth() // 만약 인증 컨텍스트가 있다면
+        // if (user?.id) {
+        //   setCurrentUserId(user.id)
+        //   return
+        // }
+
+        console.log('⚠️ 사용자 ID를 찾을 수 없음, 기본값 사용')
+        setCurrentUserId('guest') // 기본값
+        
+      } catch (error) {
+        console.error('❌ 사용자 ID 가져오기 실패:', error)
+        setCurrentUserId('guest')
+      }
+    }
+
+    getUserId()
+  }, [])
 
   // 안전한 문자열 변환 함수
   const toString = useCallback((value: any): string => {
@@ -149,7 +214,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     return String(value).trim()
   }, [])
 
-  // 🔥 CSV/TSV 텍스트 파싱 함수
+  // 🔥 CSV/TSV 텍스트 파싱 함수 - 🎯 인터넷아이디 필드 순서 변경
   const parseTextData = useCallback((text: string): ExcelRowData[] => {
     if (!text.trim()) return []
     
@@ -158,13 +223,14 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     
     // 첫 번째 라인이 헤더인지 확인 (한글 필드명 포함 여부)
     const firstLine = lines[0]
-    const hasHeader = firstLine.includes('의뢰자명') || firstLine.includes('출발지명')
+    const hasHeader = firstLine.includes('인터넷아이디') || firstLine.includes('의뢰자명') || firstLine.includes('출발지명')
     
     const dataLines = hasHeader ? lines.slice(1) : lines
     console.log('헤더 존재:', hasHeader, '데이터 라인:', dataLines.length)
     
-    // 필드 순서 정의 (템플릿과 동일)
+    // 🎯 필드 순서 정의 (인터넷아이디를 맨 앞으로)
     const fieldOrder = [
+      '인터넷아이디',  // 🎯 맨 앞으로 이동
       '의뢰자명', '의뢰자연락처', '의뢰자부서', '의뢰자담당자',
       '출발지명', '출발지연락처', '출발지우편번호', '출발지주소', '출발지상세주소', '출발지부서', '출발지담당자',
       '도착지명', '도착지연락처', '도착지우편번호', '도착지주소', '도착지상세주소', '도착지부서', '도착지담당자',
@@ -191,6 +257,11 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
         rowData[field] = value.trim().replace(/^["']|["']$/g, '') // 따옴표 제거
       })
       
+      // 🎯 인터넷아이디가 비어있으면 현재 사용자 ID 사용
+      if (!rowData.인터넷아이디 && currentUserId) {
+        rowData.인터넷아이디 = currentUserId
+      }
+      
       // 필수 필드가 있는지 확인
       const hasEssentialData = rowData.의뢰자명 || rowData.물품명
       if (hasEssentialData) {
@@ -200,11 +271,13 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     
     console.log('파싱 완료:', parsedData.length, '행')
     return parsedData
-  }, [])
+  }, [currentUserId])
 
-  // 🔥 텍스트 템플릿 생성
+  // 🔥 텍스트 템플릿 생성 - 🎯 인터넷아이디 추가
   const getTextTemplate = useCallback((): string => {
+    // 🎯 인터넷아이디를 맨 앞으로 이동
     const headers = [
+      '인터넷아이디',  // 🎯 맨 앞으로 추가
       '의뢰자명', '의뢰자연락처', '의뢰자부서', '의뢰자담당자',
       '출발지명', '출발지연락처', '출발지우편번호', '출발지주소', '출발지상세주소', '출발지부서', '출발지담당자',
       '도착지명', '도착지연락처', '도착지우편번호', '도착지주소', '도착지상세주소', '도착지부서', '도착지담당자',
@@ -215,6 +288,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     
     const sampleData = [
       [
+        currentUserId || 'user123',  // 🎯 현재 사용자 ID 사용
         '홍길동', '010-1234-5678', '영업부', '홍길동',
         '출발지회사명', '02-1234-5678', '12345', '서울시 강남구 테헤란로 123', '1층', '물류팀', '김출발',
         '도착지회사명', '031-1234-5678', '54321', '경기도 성남시 분당구 판교로 456', '2층', '수령팀', '박도착',
@@ -223,6 +297,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
         '예', '2025-01-15', '14:30', '아니오', '아니오', '조심히 배송해주세요'
       ],
       [
+        currentUserId || 'user123',  // 🎯 현재 사용자 ID 사용
         '홍길동', '010-1234-5678', '영업부', '홍길동',
         '다른출발지', '02-9876-5432', '54321', '서울시 서초구 서초대로 789', '3층', '배송팀', '이출발',
         '다른도착지', '031-9876-5432', '12345', '인천시 연수구 송도대로 321', '4층', '접수팀', '최도착',
@@ -238,7 +313,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     ].join('\n')
     
     return template
-  }, [])
+  }, [currentUserId])
 
   // 🔥 텍스트 데이터 처리
   const processTextData = useCallback(() => {
@@ -351,6 +426,12 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
         }
       }
       
+      // 🎯 인터넷아이디가 비어있으면 현재 사용자 ID 사용
+      if (!rowData.인터넷아이디 && currentUserId) {
+        rowData.인터넷아이디 = currentUserId
+        hasAnyData = true
+      }
+      
       console.log(`📝 ${row + 1}행 데이터:`, rowData, `유효 데이터 존재: ${hasAnyData}`)
       
       // 실제 데이터가 있는 행만 추가
@@ -360,7 +441,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     }
     
     return dataRows
-  }, [])
+  }, [currentUserId])
 
   // 🔥 더 정확한 빈 행 검증
   const isReallyEmptyRow = useCallback((row: ExcelRowData): boolean => {
@@ -452,7 +533,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     return isValid
   }, [])
 
-  // 🔥 엑셀 데이터 파싱 함수 (한글 → 코드 변환 추가)
+  // 🔥 엑셀 데이터 파싱 함수 - 🎯 userId 추가
   const parseExcelData = useCallback((data: ExcelRowData[]): ParsedExcelData => {
     // 한글 값을 코드로 변환하는 매핑
     const valueMapping = {
@@ -484,6 +565,12 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
       phone: '',
       deptName: '',
       chargeName: ''
+    }
+
+    // 🎯 사용자 ID 추출 (첫 번째 행에서)
+    let userId = currentUserId
+    if (data.length > 0 && data[0].인터넷아이디) {
+      userId = toString(data[0].인터넷아이디)
     }
 
     const orderDetails: ParsedExcelData['orderDetails'] = []
@@ -549,6 +636,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
           deliveryMethod: convertValue(row.배송방법, '배송방법') || '1',
           speedType: convertValue(row.일반급송, '일반급송') || '1',
           tripType: convertValue(row.배송선택, '배송선택') || '1',
+          sfast: '1', // 기본값: '1' - 일반
           isReservation: convertValue(row.예약여부, '예약여부') === 'Y',
           reservationDate: toString(row.예약날짜),
           reservationTime: toTimeString(row.예약시간),
@@ -561,17 +649,19 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     })
 
     return {
+      userId, // 🎯 사용자 ID 포함
       clientInfo,
       senderList: Array.from(senderMap.values()),
       receiverList: Array.from(receiverMap.values()),
       orderDetails
     }
-  }, [toString, toTimeString])
+  }, [toString, toTimeString, currentUserId])
 
-  // 엑셀 템플릿 다운로드 (드롭다운 포함)
+  // 🎯 엑셀 템플릿 다운로드 (인터넷아이디 필드 추가)
   const downloadTemplate = useCallback(() => {
     const templateData = [
       {
+        인터넷아이디: currentUserId || 'user123', // 🎯 맨 앞에 추가
         의뢰자명: '홍길동',
         의뢰자연락처: '010-1234-5678',
         의뢰자부서: '영업부',
@@ -610,6 +700,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
         추가요청사항: '조심히 배송해주세요'
       },
       {
+        인터넷아이디: currentUserId || 'user123', // 🎯 맨 앞에 추가
         의뢰자명: '홍길동',
         의뢰자연락처: '010-1234-5678',
         의뢰자부서: '영업부',
@@ -652,17 +743,18 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     const wb = XLSX.utils.book_new()
     const ws = XLSX.utils.json_to_sheet(templateData)
 
-    // 컬럼 너비 설정
+    // 🎯 컬럼 너비 설정 (인터넷아이디 컬럼 추가)
     const colWidths = [
-      { wch: 12 }, { wch: 15 }, { wch: 10 }, { wch: 10 },
+      { wch: 12 }, // 인터넷아이디
+      { wch: 12 }, { wch: 15 }, { wch: 10 }, { wch: 10 }, // 의뢰자 정보
       { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 30 },
-      { wch: 15 }, { wch: 10 }, { wch: 10 }, { wch: 15 },
-      { wch: 15 }, { wch: 10 }, { wch: 30 }, { wch: 15 },
-      { wch: 10 }, { wch: 10 }, { wch: 15 }, { wch: 8 },
-      { wch: 10 }, { wch: 15 }, { wch: 8 }, { wch: 10 },
-      { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 8 },
-      { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 12 },
-      { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 20 }
+      { wch: 15 }, { wch: 10 }, { wch: 10 }, // 출발지 정보
+      { wch: 15 }, { wch: 15 }, { wch: 10 }, { wch: 30 },
+      { wch: 15 }, { wch: 10 }, { wch: 10 }, // 도착지 정보
+      { wch: 15 }, { wch: 8 }, { wch: 10 }, { wch: 15 }, // 물품 정보
+      { wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 10 }, // 배송 정보
+      { wch: 8 }, { wch: 8 }, { wch: 8 }, { wch: 8 }, // 기타 정보
+      { wch: 8 }, { wch: 12 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 20 } // 예약 및 기타
     ]
     ws['!cols'] = colWidths
 
@@ -696,7 +788,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
       })
     })
 
-    // 데이터 검증 설정 - 타입 명시적 지정
+    // 데이터 검증 설정
     const dataValidations: DataValidation[] = []
     
     // 컬럼 매핑 (헤더 기준으로 찾기)
@@ -738,7 +830,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
       }
     })
 
-    // 워크시트에 데이터 검증 적용 - 타입 체크 추가
+    // 워크시트에 데이터 검증 적용
     if (dataValidations.length > 0) {
       ws['!dataValidation'] = dataValidations
     }
@@ -761,9 +853,9 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
 
     toast({
       title: "템플릿 다운로드 완료",
-      description: "드롭다운 선택이 가능한 템플릿이 다운로드되었습니다."
+      description: "인터넷아이디가 포함된 템플릿이 다운로드되었습니다."
     })
-  }, [toast])
+  }, [toast, currentUserId])
 
   // 파일 검증
   const validateFile = useCallback((file: File): boolean => {
@@ -793,12 +885,13 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     return true
   }, [toast])
 
-  // 🔥 데이터 검증 함수 - 디버깅 강화
+  // 🔥 데이터 검증 함수 - 🎯 인터넷아이디 검증 추가
   const validateRowData = useCallback((data: ExcelRowData[], rowIndex: number): ValidationError[] => {
     const errors: ValidationError[] = []
     const row = data[rowIndex]
     
     console.log(`\n🔍 ${rowIndex + 1}행 검증 시작:`, {
+      인터넷아이디: `"${toString(row.인터넷아이디)}"`, // 🎯 추가
       의뢰자명: `"${toString(row.의뢰자명)}"`,
       출발지명: `"${toString(row.출발지명)}"`,
       도착지명: `"${toString(row.도착지명)}"`, 
@@ -810,6 +903,11 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     if (isReallyEmptyRow(row) || !hasEssentialData(row)) {
       console.log(`⚠️ ${rowIndex + 1}행: 빈 행이거나 유효하지 않은 데이터로 판단됨`)
       return errors
+    }
+
+    // 🎯 인터넷아이디 검증 추가
+    if (!toString(row.인터넷아이디)) {
+      errors.push({ row: rowIndex + 2, field: '인터넷아이디', message: '인터넷아이디는 필수입니다' })
     }
 
     // 필수 필드 검증
@@ -943,6 +1041,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
       console.log('📊 추출된 원본 데이터:', rawData.length, '행')
       rawData.forEach((row, index) => {
         console.log(`${index + 1}행:`, {
+          인터넷아이디: `"${row.인터넷아이디}"`, // 🎯 추가
           의뢰자명: `"${row.의뢰자명}"`,
           출발지명: `"${row.출발지명}"`,
           도착지명: `"${row.도착지명}"`,
@@ -981,6 +1080,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
       validData.forEach((row, index) => {
         console.log(`\n검증 대상: ${index + 1}행`)
         console.log('데이터:', {
+          인터넷아이디: `"${toString(row.인터넷아이디)}"`, // 🎯 추가
           의뢰자명: `"${toString(row.의뢰자명)}"`,
           의뢰자연락처: `"${toString(row.의뢰자연락처)}"`,
           출발지명: `"${toString(row.출발지명)}"`,
@@ -1027,7 +1127,7 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
     } finally {
       setIsProcessing(false)
     }
-  }, [validateFile, validateRowData, parseExcelData, toast, extractRealData, isReallyEmptyRow, hasEssentialData])
+  }, [validateFile, validateRowData, parseExcelData, toast, extractRealData, isReallyEmptyRow, hasEssentialData, toString])
 
   // 드래그 앤 드롭 핸들러
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -1141,6 +1241,9 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
                     <div className="flex items-center justify-between">
                       <div>
                         <h3 className="font-medium text-blue-900">엑셀 템플릿 다운로드</h3>
+                        <p className="text-sm text-blue-700 mt-1">
+                          인터넷아이디가 포함된 템플릿을 다운로드하세요
+                        </p>
                       </div>
                       <Button
                         onClick={downloadTemplate}
@@ -1151,6 +1254,50 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
                         템플릿 다운로드
                       </Button>
                     </div>
+                  </div>
+
+                  {/* 파일 업로드 영역 */}
+                  <div
+                    className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors
+                      ${isDragging 
+                        ? 'border-[#ff7b6b] bg-red-50' 
+                        : 'border-gray-300 hover:border-gray-400'
+                      }`}
+                    onDragOver={handleDragOver}
+                    onDragLeave={handleDragLeave}
+                    onDrop={handleDrop}
+                  >
+                    <FileSpreadsheet className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                    <h3 className="text-lg font-medium text-gray-900 mb-2">
+                      엑셀 파일을 업로드하세요
+                    </h3>
+                    <p className="text-gray-600 mb-4">
+                      파일을 드래그 앤 드롭하거나 클릭하여 선택하세요
+                    </p>
+                    <Button
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isProcessing}
+                      className="bg-[#ff7b6b] hover:bg-[#e56a5a] text-white"
+                    >
+                      {isProcessing ? (
+                        <>
+                          <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                          처리 중...
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="h-4 w-4 mr-2" />
+                          파일 선택
+                        </>
+                      )}
+                    </Button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".xlsx,.xls"
+                      onChange={handleFileSelect}
+                      className="hidden"
+                    />
                   </div>
                 </>
               )}
@@ -1164,6 +1311,8 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
                       <div>
                         <p className="text-sm text-green-700 mt-1">
                           엑셀템플릿을 다운로드 받으시고, 내용 수정 후 붙여넣어 주세요.
+                          <br />
+                          <strong>인터넷아이디가 맨 앞 컬럼에 포함되어야 합니다.</strong>
                         </p>
                       </div>
                     </div>
@@ -1183,10 +1332,10 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
                     <textarea
                       value={textInput}
                       onChange={(e) => setTextInput(e.target.value)}
-                      placeholder={`데이터만 입력하세요.
+                      placeholder={`데이터만 입력하세요. 인터넷아이디가 첫 번째 컬럼이어야 합니다.
 
 예시 (탭으로 구분):
-홍길동	010-1234-5678	영업부	홍길동	출발지회사명	02-1234-5678	12345	서울시 강남구 테헤란로 123	1층	물류팀	김출발	도착지회사명	031-1234-5678	54321	경기도 성남시 분당구 판교로 456	2층	수령팀	박도착	서류	일반	1kg	30x20x10cm	오토바이	기본	1t	카고	선불	직배	일반	편도	예	2025-01-15	14:30	아니오	아니오	조심히 배송해주세요
+${currentUserId || 'user123'}	홍길동	010-1234-5678	영업부	홍길동	출발지회사명	02-1234-5678	12345	서울시 강남구 테헤란로 123	1층	물류팀	김출발	도착지회사명	031-1234-5678	54321	경기도 성남시 분당구 판교로 456	2층	수령팀	박도착	서류	일반	1kg	30x20x10cm	오토바이	기본	1t	카고	선불	직배	일반	편도	예	2025-01-15	14:30	아니오	아니오	조심히 배송해주세요
 
 양식으로 엑셀에서 복사해서 붙여넣기 하세요!`}
                       className="w-full h-64 p-3 border border-gray-300 rounded-lg resize-none focus:ring-2 focus:ring-[#ff7b6b] focus:border-transparent"
@@ -1285,6 +1434,17 @@ export default function ExcelBulkUpload({ onDataParsed, onClose }: ExcelBulkUplo
 
               {parsedData && (
                 <div className="space-y-4">
+                  {/* 🎯 사용자 ID 표시 */}
+                  {parsedData.userId && (
+                    <div className="bg-purple-50 rounded-lg p-4">
+                      <h4 className="font-medium text-purple-900 mb-2">사용자 정보</h4>
+                      <div className="text-sm">
+                        <span className="text-purple-600">인터넷아이디:</span>
+                        <span className="ml-2 font-medium text-purple-900">{parsedData.userId}</span>
+                      </div>
+                    </div>
+                  )}
+
                   {/* 요약 정보 */}
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div className="bg-blue-50 rounded-lg p-4 text-center">

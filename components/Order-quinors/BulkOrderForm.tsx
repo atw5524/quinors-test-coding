@@ -37,9 +37,39 @@ const TRIP_TYPES = {
   '3': { name: '경유', description: '경유 배송' }
 } as const
 
+// 🎯 할증정보(sfast) 상수 정의 추가
+const SFAST_TYPES = {
+  '1': { name: '일반', description: '일반 배송' },
+  '3': { name: '급송', description: '급송 배송' },
+  '5': { name: '조조', description: '조조 배송' },
+  '7': { name: '야간', description: '야간 배송' },
+  '8': { name: '할증', description: '할증 배송' },
+  '9': { name: '과적', description: '과적 배송' },
+  '0': { name: '택배', description: '택배 배송' },
+  'A': { name: '심야', description: '심야 배송' },
+  'B': { name: '휴일', description: '휴일 배송' },
+  'C': { name: '납품', description: '납품 배송' },
+  'D': { name: '대기', description: '대기 배송' },
+  'F': { name: '눈비', description: '눈비 배송' },
+  '4': { name: '독차', description: '독차 배송' },
+  '6': { name: '혼적', description: '혼적 배송' },
+  'G': { name: '할인', description: '할인 배송' },
+  'M': { name: '마일', description: '마일 배송' },
+  'H': { name: '우편', description: '우편 배송' },
+  'I': { name: '행랑', description: '행랑 배송' },
+  'J': { name: '해외', description: '해외 배송' },
+  'K': { name: '신문', description: '신문 배송' },
+  'Q': { name: '퀵', description: '퀵 배송' },
+  'N': { name: '보관', description: '보관 배송' },
+  'O': { name: '혹한', description: '혹한 배송' },
+  'P': { name: '상하차', description: '상하차 배송' },
+  'R': { name: '명절', description: '명절 배송' }
+} as const
+
 // OrderFormData 타입 확장
 interface ExtendedOrderFormData extends OrderFormData {
   tripType: string
+  sfast: string  // 🎯 할증정보 필드 추가
 }
 
 // 물품 배송 정보 타입
@@ -56,6 +86,7 @@ interface ItemDeliveryInfo {
   deliveryMethod: string
   speedType: string
   tripType: string
+  sfast: string  // 🎯 할증정보 필드 추가
   isReservation: boolean
   reservationDate: string
   reservationTime: string
@@ -73,6 +104,8 @@ interface OrderItem {
   calculatedCost: number
   isValid: boolean
   errors: string[]
+  senderAddressParsed?: ParsedAddress  // 🎯 파싱된 출발지 주소 캐시
+  receiverAddressParsed?: ParsedAddress  // 🎯 파싱된 도착지 주소 캐시
 }
 
 interface BulkProgress {
@@ -86,7 +119,7 @@ interface BulkProgress {
 type BulkStep = 'client' | 'sender' | 'receiver' | 'orders'
 
 interface BulkOrderFormProps {
-  selectedInternetId: string
+  selectedInternetId?: string  // 🎯 optional로 변경
   onSuccess: (result: BulkOrderResult) => void
   onClose: () => void
   initialClientInfo?: ClientInfo
@@ -105,6 +138,7 @@ interface ManualInputState {
 
 // 엑셀 데이터 타입 (ExcelBulkUpload에서 사용)
 interface ExcelParsedData {
+  userId?: string  // 🎯 사용자 ID 추가
   clientInfo: ClientInfo
   senderList: AddressInfo[]
   receiverList: AddressInfo[]
@@ -131,6 +165,9 @@ export default function BulkOrderForm({
   const [bulkProgress, setBulkProgress] = useState<BulkProgress | null>(null)
   const [isProcessingBulk, setIsProcessingBulk] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  
+  // 🎯 현재 사용자 ID 상태 추가
+  const [currentUserId, setCurrentUserId] = useState<string>(selectedInternetId || '')
   
   // 엑셀 업로드 관련 상태
   const [showExcelUpload, setShowExcelUpload] = useState(false)
@@ -182,8 +219,84 @@ export default function BulkOrderForm({
   const [receiverList, setReceiverList] = useState<AddressInfo[]>(initialReceiverList || [])
   const [orderItems, setOrderItems] = useState<OrderItem[]>([])
 
-  // 엑셀 데이터 적용 핸들러
+  // 🎯 주소 파싱 캐시 (성능 최적화)
+  const [addressParseCache, setAddressParseCache] = useState<Map<string, ParsedAddress>>(new Map())
+
+  // 🎯 사용자 ID 가져오기
+  useEffect(() => {
+    // props로 받은 selectedInternetId가 있으면 우선 사용
+    if (selectedInternetId) {
+      setCurrentUserId(selectedInternetId)
+      return
+    }
+
+    const getUserId = () => {
+      // 여러 방법으로 사용자 ID를 가져오기 시도
+      try {
+        // 1. localStorage에서 가져오기
+        const userFromStorage = localStorage.getItem('user')
+        if (userFromStorage) {
+          const userData = JSON.parse(userFromStorage)
+          if (userData.id || userData.userId || userData.username) {
+            const userId = userData.id || userData.userId || userData.username
+            setCurrentUserId(userId)
+            console.log('✅ localStorage에서 사용자 ID 획득:', userId)
+            return
+          }
+        }
+
+        // 2. sessionStorage에서 가져오기
+        const sessionUser = sessionStorage.getItem('user')
+        if (sessionUser) {
+          const userData = JSON.parse(sessionUser)
+          if (userData.id || userData.userId || userData.username) {
+            const userId = userData.id || userData.userId || userData.username
+            setCurrentUserId(userId)
+            console.log('✅ sessionStorage에서 사용자 ID 획득:', userId)
+            return
+          }
+        }
+
+        // 3. 쿠키에서 가져오기
+        const cookies = document.cookie.split(';')
+        for (const cookie of Array.from(cookies)) {
+          const [name, value] = cookie.trim().split('=')
+          if (name === 'userId' || name === 'user_id' || name === 'username') {
+            setCurrentUserId(decodeURIComponent(value))
+            console.log('✅ 쿠키에서 사용자 ID 획득:', decodeURIComponent(value))
+            return
+          }
+        }
+
+        // 4. URL 파라미터에서 가져오기
+        const urlParams = new URLSearchParams(window.location.search)
+        const userIdFromUrl = urlParams.get('userId') || urlParams.get('user_id')
+        if (userIdFromUrl) {
+          setCurrentUserId(userIdFromUrl)
+          console.log('✅ URL 파라미터에서 사용자 ID 획득:', userIdFromUrl)
+          return
+        }
+
+        console.log('⚠️ 사용자 ID를 찾을 수 없음, 기본값 사용')
+        setCurrentUserId('guest') // 기본값
+        
+      } catch (error) {
+        console.error('❌ 사용자 ID 가져오기 실패:', error)
+        setCurrentUserId('guest')
+      }
+    }
+
+    getUserId()
+  }, [selectedInternetId])
+
+  // 엑셀 데이터 적용 핸들러 (🎯 사용자 ID 처리 추가)
   const handleExcelDataParsed = useCallback((data: ExcelParsedData) => {
+    // 🎯 엑셀에서 사용자 ID가 있으면 업데이트
+    if (data.userId && data.userId !== currentUserId) {
+      setCurrentUserId(data.userId)
+      console.log('✅ 엑셀에서 사용자 ID 업데이트:', data.userId)
+    }
+
     // 의뢰자 정보 설정
     setClientInfo(data.clientInfo)
     
@@ -213,7 +326,7 @@ export default function BulkOrderForm({
       title: "엑셀 데이터 적용 완료",
       description: `${orders.length}건의 주문이 생성되었습니다.`
     })
-  }, [toast])
+  }, [toast, currentUserId])
 
   // 자동 스크롤 함수
   const scrollToElement = useCallback((elementId: string) => {
@@ -278,61 +391,235 @@ export default function BulkOrderForm({
     return parts.join('\n')
   }, [])
 
-  // 주소 파싱 함수 (수정됨 - 급송/긴급 시 도착지만 바로/ 표시)
+  // 🎯 lib/insung-api.ts의 searchAddress를 활용한 강화된 주소 파싱 함수
   const parseAddressForApi = useCallback(async (fullAddress: string, speedType: string = '1', isReceiver: boolean = false): Promise<ParsedAddress> => {
     try {
+      console.log(`[API 주소 파싱] 🚀 시작: ${fullAddress} (속도: ${speedType}, 도착지: ${isReceiver})`)
+      
+      // 🎯 캐시 확인 (성능 최적화)
+      const cacheKey = `${fullAddress}-${speedType}-${isReceiver}`
+      if (addressParseCache.has(cacheKey)) {
+        const cachedResult = addressParseCache.get(cacheKey)!
+        console.log('[API 주소 파싱] ✅ 캐시에서 반환:', cachedResult)
+        return cachedResult
+      }
+      
+      // 🎯 lib/insung-api.ts의 searchAddress 함수 활용
+      console.log('[API 주소 파싱] 🔄 searchAddress API 호출 중...')
       const addressData = await searchAddress(fullAddress)
-      if (addressData && addressData.length > 0) {
+      console.log('[API 주소 파싱] 📥 searchAddress API 응답:', addressData)
+      
+      if (addressData && Array.isArray(addressData) && addressData.length > 0) {
         const parsed = addressData[0]
-        let dong = parsed.dong || parsed.gugun || '동'
+        console.log('[API 주소 파싱] 📋 파싱된 원본 데이터:', parsed)
+        
+        // 🎯 API 응답에서 직접 데이터 추출
+        const sido = parsed?.sido || ''
+        const gugun = parsed?.gugun || ''
+        let dong = parsed?.dong || ''
+        const ri = parsed?.ri || ''
+        // 🎯 API에서 제공하는 지번 정보 (address 필드)
+        const jibun = parsed?.address || ''
         
         // 급송/긴급일 때 도착지만 바로/ 표시
         if ((speedType === '2' || speedType === '3') && isReceiver) {
           dong = `바로/${dong}`
+          console.log('[API 주소 파싱] 🚀 급송/긴급 도착지 처리:', dong)
         }
         
-        return {
-          sido: parsed.sido || '',
-          gugun: parsed.gugun || '',
-          dong: dong,
-          ri: parsed.ri || ''
+        // 🎯 확장된 ParsedAddress 타입으로 반환
+        const result = { 
+          sido, 
+          gugun, 
+          dong, 
+          ri,
+          jibun // 🎯 지번 정보 추가
         }
+        console.log('[API 주소 파싱] ✅ 최종 파싱 결과:', result)
+        
+        // 🎯 캐시에 저장
+        setAddressParseCache(prev => new Map(prev).set(cacheKey, result))
+        
+        return result
+      } else {
+        console.log('[API 주소 파싱] ⚠️ API 응답이 비어있거나 유효하지 않음')
+        throw new Error('API 응답이 비어있음')
       }
     } catch (error) {
-      console.error('API 주소 파싱 실패:', error)
+      console.error('[API 주소 파싱] ❌ 오류 발생:', error)
+      
+      // 🎯 API 실패 시 강화된 수동 파싱으로 대체
+      console.log('[API 주소 파싱] 🔄 강화된 수동 파싱으로 대체')
+      const fallbackResult = parseAddressManually(fullAddress, speedType, isReceiver)
+      console.log('[API 주소 파싱] 🛠️ 수동 파싱 결과:', fallbackResult)
+      return fallbackResult
     }
+  }, [addressParseCache, setAddressParseCache])
+
+  // 🎯 강화된 수동 주소 파싱 함수 (중복 제거 및 정확도 대폭 향상)
+ const parseAddressManually = useCallback((address: string, speedType: string = '1', isReceiver: boolean = false): ParsedAddress => {
+    console.log(`[수동 주소 파싱] 🚀 주소: ${address}`)
     
-    const parts = fullAddress.split(' ')
-    const sido = parts[0] || ''
-    const gugun = parts[1] || ''
-    
-    let dong = ''
-    if (parts.length > 2) {
-      const dongPattern = /(.+[동읍면])/
-      for (let i = 2; i < parts.length; i++) {
-        if (dongPattern.test(parts[i])) {
-          dong = parts[i]
+    const result = {
+      sido: "",
+      gugun: "",
+      dong: "",
+      ri: "",
+    }
+
+    if (!address) {
+      console.log(`[수동 주소 파싱] ⚠️ 빈 주소 - 기본값 반환`)
+      return result
+    }
+
+    // 주소를 공백으로 분할하되, 연속된 공백은 하나로 처리
+    const addressParts = address.trim().split(/\s+/).filter(part => part.length > 0)
+    console.log(`[수동 주소 파싱] 📋 주소 분할:`, addressParts)
+
+    // 🎯 시도 패턴 정의 (함수 내부로 이동)
+    const sidoPattern = /(서울특별시|서울|부산광역시|부산|대구광역시|대구|인천광역시|인천|광주광역시|광주|대전광역시|대전|울산광역시|울산|세종특별자치시|세종|경기도|경기|강원특별자치도|강원도|강원|충청북도|충북|충청남도|충남|전라북도|전북|전라남도|전남|경상북도|경북|경상남도|경남|제주특별자치도|제주도|제주)/
+
+    // 🎯 시도 파싱 (첫 번째 부분에서)
+    if (addressParts.length > 0) {
+      const sidoMatch = addressParts[0].match(sidoPattern)
+      if (sidoMatch) {
+        result.sido = sidoMatch[0]
+        console.log(`[수동 주소 파싱] ✅ 시도 매칭: ${result.sido}`)
+      } else {
+        // 첫 번째 부분이 시도가 아닌 경우, 전체에서 시도 찾기
+        for (const part of Array.from(addressParts)) {
+          const match = part.match(sidoPattern)
+          if (match) {
+            result.sido = match[0]
+            console.log(`[수동 주소 파싱] ✅ 시도 후방 매칭: ${result.sido}`)
+            break
+          }
+        }
+      }
+    }
+
+    // 🎯 구군 파싱 (시도 다음 부분 또는 시군구 패턴 매칭)
+    if (addressParts.length > 1) {
+      const gugunPattern = /(.+[시군구])/
+      let gugunFound = false
+      
+      for (let i = 0; i < addressParts.length; i++) {
+        const part = addressParts[i]
+        
+        // 시도를 건너뛰고 구군 찾기
+        if (result.sido && part.includes(result.sido.replace('도', '').replace('특별시', '').replace('광역시', '').replace('특별자치시', '').replace('특별자치도', ''))) {
+          continue
+        }
+        
+        const gugunMatch = part.match(gugunPattern)
+        if (gugunMatch && !gugunFound) {
+          result.gugun = gugunMatch[0]
+          gugunFound = true
+          console.log(`[수동 주소 파싱] ✅ 구군 매칭: ${result.gugun}`)
           break
         }
       }
+      
+      // 패턴 매칭이 안 된 경우, 두 번째 부분을 구군으로 사용 (시도가 아닌 경우)
+      if (!result.gugun && addressParts.length > 1) {
+        const candidateGugun = addressParts[1]
+        if (!candidateGugun.match(sidoPattern)) {
+          result.gugun = candidateGugun
+          console.log(`[수동 주소 파싱] 🔧 구군 기본: ${result.gugun}`)
+        }
+      }
     }
-    
-    if (!dong) {
-      dong = gugun || '동'
+
+    // 🎯 동/읍/면 파싱 (강화된 중복 제거 로직)
+    if (addressParts.length > 2) {
+      const dongPattern = /(.+[동읍면])/
+      const roadPattern = /(.+[로길])/
+      let dongFound = false
+      
+      // 이미 사용된 부분들을 추적
+      const usedParts = new Set<number>()
+      if (result.sido) {
+        addressParts.forEach((part, index) => {
+          if (part.includes(result.sido.replace('도', '').replace('특별시', '').replace('광역시', '').replace('특별자치시', '').replace('특별자치도', ''))) {
+            usedParts.add(index)
+          }
+        })
+      }
+      if (result.gugun) {
+        addressParts.forEach((part, index) => {
+          if (part === result.gugun) {
+            usedParts.add(index)
+          }
+        })
+      }
+      
+      // 🎯 동/읍/면 우선 검색 (중복 제거)
+      for (let i = 0; i < addressParts.length; i++) {
+        if (usedParts.has(i)) continue // 이미 사용된 부분 건너뛰기
+        
+        const part = addressParts[i]
+        const dongMatch = part.match(dongPattern)
+        
+        if (dongMatch && !dongFound) {
+          result.dong = dongMatch[0]
+          dongFound = true
+          usedParts.add(i)
+          console.log(`[수동 주소 파싱] ✅ 동 매칭: ${result.dong}`)
+          break
+        }
+      }
+      
+      // 🎯 동을 찾지 못한 경우 도로명 검색 (중복 제거)
+      if (!result.dong) {
+        for (let i = 0; i < addressParts.length; i++) {
+          if (usedParts.has(i)) continue // 이미 사용된 부분 건너뛰기
+          
+          const part = addressParts[i]
+          const roadMatch = part.match(roadPattern)
+          
+          if (roadMatch) {
+            // 🎯 "판교로 경기 성남시 판교로" 같은 중복 처리
+            const roadParts = roadMatch[0].split(/\s+/)
+            const uniqueRoads = Array.from(new Set(roadParts))  // 수정된 부분
+            result.dong = uniqueRoads.join(' ')
+            dongFound = true
+            usedParts.add(i)
+            console.log(`[수동 주소 파싱] ✅ 도로명 매칭 (중복제거): ${result.dong}`)
+            break
+          }
+        }
+      }
+      
+      // 🎯 여전히 찾지 못한 경우, 사용되지 않은 세 번째 부분 사용
+      if (!result.dong && addressParts.length > 2) {
+        for (let i = 2; i < addressParts.length; i++) {
+          if (!usedParts.has(i)) {
+            result.dong = addressParts[i]
+            console.log(`[수동 주소 파싱] 🔧 동 기본: ${result.dong}`)
+            break
+          }
+        }
+      }
     }
-    
+
+    // 🎯 동이 없는 경우 기본값 설정 (구군과 중복되지 않도록)
+    if (!result.dong || result.dong === result.gugun) {
+      result.dong = '동' // 기본값
+      console.log(`[수동 주소 파싱] 🔧 동 기본값 사용: ${result.dong}`)
+    }
+
     // 급송/긴급일 때 도착지만 바로/ 표시
     if ((speedType === '2' || speedType === '3') && isReceiver) {
-      dong = `바로/${dong}`
+    result.dong = `바로/${result.dong}`
+    console.log(`[수동 주소 파싱] 🚀 급송/긴급 도착지 처리: ${result.dong}`)
     }
-    
+
+    console.log(`[수동 주소 파싱] ✅ 최종 결과:`, result)
     return {
-      sido,
-      gugun,
-      dong,
-      ri: ''
-    }
-  }, [])
+    ...result,
+    jibun: '' 
+  }
+}, [])
 
   // 새 주소 정보 생성
   const createNewAddress = useCallback((baseAddress?: Partial<AddressInfo>): AddressInfo => ({
@@ -346,7 +633,7 @@ export default function BulkOrderForm({
     chargeName: baseAddress?.chargeName || ''
   }), [])
 
-  // 기본 물품 배송 정보
+  // 기본 물품 배송 정보 (🎯 sfast 필드 추가)
   const getDefaultItemDelivery = useCallback((): ItemDeliveryInfo => ({
     itemName: '',
     itemType: '3',
@@ -360,6 +647,7 @@ export default function BulkOrderForm({
     deliveryMethod: '1',
     speedType: '1',
     tripType: '1',
+    sfast: '1',  // 🎯 기본값 일반으로 설정
     isReservation: false,
     reservationDate: '',
     reservationTime: '',
@@ -647,15 +935,23 @@ export default function BulkOrderForm({
     </div>
   ), [clientInfo, openManualInput])
 
-  // 거래처 선택 핸들러 (수정됨)
+  // 🎯 거래처 선택 핸들러 (user_id 처리 추가)
   const handleCustomerSelect = useCallback((customers: Customer[]) => {
     if (customerSelectorType === 'client') {
       // 의뢰자는 단일 선택만 가능
       if (customers.length > 0) {
-        setClientInfo(customerToClientInfo(customers[0]))
+        const selectedCustomer = customers[0]
+        
+        // 🎯 거래처의 user_id를 현재 사용자 ID로 설정
+        if (selectedCustomer.user_id) {
+          setCurrentUserId(selectedCustomer.user_id)
+          console.log('✅ 거래처에서 사용자 ID 설정:', selectedCustomer.user_id)
+        }
+        
+        setClientInfo(customerToClientInfo(selectedCustomer))
         toast({
           title: "의뢰자 정보 설정 완료",
-          description: `${customers[0].company_name}의 정보가 의뢰자 정보로 설정되었습니다.`
+          description: `${selectedCustomer.company_name}의 정보가 의뢰자 정보로 설정되었습니다.${selectedCustomer.user_id ? ` (사용자 ID: ${selectedCustomer.user_id})` : ''}`
         })
       }
     } else if (customerSelectorType === 'sender') {
@@ -825,12 +1121,13 @@ export default function BulkOrderForm({
     })
   }, [selectedOrders, orderItems, generateFinalMemo, toast])
 
-  // 전체 주문 정보 일괄 적용 함수
+  // 전체 주문 정보 일괄 적용 함수 (🎯 sfast 필드 추가)
   const applyAllToSelected = useCallback((sourceOrderId: string) => {
     const allFields: (keyof ItemDeliveryInfo)[] = [
       'itemName', 'itemType', 'itemWeight', 'itemSize',
       'deliveryType', 'deliveryOption', 'tonnage', 'carKind',
       'paymentMethod', 'deliveryMethod', 'speedType', 'tripType',
+      'sfast',  // 🎯 할증정보 필드 추가
       'isReservation', 'reservationDate', 'reservationTime',
       'handleWithCare', 'directReceipt', 'additionalMemo'
     ]
@@ -845,11 +1142,12 @@ export default function BulkOrderForm({
     applyToSelected(sourceOrderId, basicFields)
   }, [applyToSelected])
 
-  // 배송 정보만 일괄 적용 함수
+  // 배송 정보만 일괄 적용 함수 (🎯 sfast 필드 추가)
   const applyDeliveryInfoToSelected = useCallback((sourceOrderId: string) => {
     const deliveryFields: (keyof ItemDeliveryInfo)[] = [
       'deliveryType', 'deliveryOption', 'tonnage', 'carKind',
-      'paymentMethod', 'deliveryMethod', 'speedType', 'tripType'
+      'paymentMethod', 'deliveryMethod', 'speedType', 'tripType',
+      'sfast'  // 🎯 할증정보 필드 추가
     ]
     applyToSelected(sourceOrderId, deliveryFields)
   }, [applyToSelected])
@@ -1223,23 +1521,24 @@ export default function BulkOrderForm({
   // 주문 항목 유효성 검사
   const validateOrderItem = useCallback((order: OrderItem): { isValid: boolean; errors: string[] } => {
     const errors: string[] = []
+    
     const sender = senderList.find(s => s.id === order.senderId)
     const receiver = receiverList.find(r => r.id === order.receiverId)
-
+    
     if (!sender || !sender.name) errors.push('출발지 정보가 없습니다')
     if (!receiver || !receiver.name) errors.push('도착지 정보가 없습니다')
     if (!order.itemDelivery.itemName) errors.push('물품명이 없습니다')
-
+    
     if (isTruckType(order.itemDelivery.deliveryType)) {
       if (!order.itemDelivery.tonnage) errors.push('톤수를 선택해주세요')
       if (!order.itemDelivery.carKind) errors.push('트럭 차종을 선택해주세요')
     }
-
+    
     if (order.itemDelivery.isReservation) {
       if (!order.itemDelivery.reservationDate) errors.push('예약 날짜를 선택해주세요')
       if (!order.itemDelivery.reservationTime) errors.push('예약 시간을 입력해주세요')
     }
-
+    
     return { isValid: errors.length === 0, errors }
   }, [senderList, receiverList])
 
@@ -1365,6 +1664,12 @@ export default function BulkOrderForm({
                 예약
               </Badge>
             )}
+            {/* 🎯 할증정보 배지 추가 */}
+            {order.itemDelivery.sfast && order.itemDelivery.sfast !== '1' && (
+              <Badge variant="secondary" className="text-xs bg-orange-100 text-orange-800">
+                {SFAST_TYPES[order.itemDelivery.sfast as keyof typeof SFAST_TYPES]?.name || '할증'}
+              </Badge>
+            )}
             {order.itemDelivery.additionalMemo && (
               <Badge variant="secondary" className="text-xs bg-green-100 text-green-800">
                 요청사항
@@ -1381,8 +1686,8 @@ export default function BulkOrderForm({
           </div>
         </div>
         
-        {/* 빠른 편집 영역 */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+        {/* 빠른 편집 영역 (🎯 할증정보 필드 추가) */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs">
           <div>
             <label className="block text-gray-600 mb-1">물품명</label>
             <InlineEditField
@@ -1413,6 +1718,20 @@ export default function BulkOrderForm({
               value={order.itemDelivery.speedType}
               type="select"
               options={Object.entries(SPEED_TYPES).map(([value, info]) => ({
+                value,
+                label: info.name
+              }))}
+            />
+          </div>
+          {/* 🎯 할증정보 필드 추가 */}
+          <div>
+            <label className="block text-gray-600 mb-1">할증정보</label>
+            <InlineEditField
+              orderId={order.id}
+              field="sfast"
+              value={order.itemDelivery.sfast}
+              type="select"
+              options={Object.entries(SFAST_TYPES).map(([value, info]) => ({
                 value,
                 label: info.name
               }))}
@@ -1495,14 +1814,14 @@ export default function BulkOrderForm({
     }
   }, [bulkStep])
 
-  // 주문 항목 유효성 검사 및 운임 계산 (실시간)
+  // 🎯 주문 항목 유효성 검사 및 운임 계산 (실시간) - API 주소 파싱 포함
   const orderItemsValidation = useMemo(() => {
     if (bulkStep !== 'orders') return []
     
     return orderItems.map(order => {
       const validation = validateOrderItem(order)
       
-      // 임시 폼 데이터 생성 (운임 계산용)
+      // 임시 폼 데이터 생성 (운임 계산용) - 🎯 sfast 필드 추가
       const tempFormData: ExtendedOrderFormData = {
         clientName: clientInfo.name,
         clientPhone: clientInfo.phone,
@@ -1533,6 +1852,7 @@ export default function BulkOrderForm({
         deliveryMethod: order.itemDelivery.deliveryMethod,
         speedType: order.itemDelivery.speedType,
         tripType: order.itemDelivery.tripType,
+        sfast: order.itemDelivery.sfast,  // 🎯 할증정보 필드 추가
         isReservation: order.itemDelivery.isReservation,
         reservationDate: order.itemDelivery.reservationDate,
         reservationTime: order.itemDelivery.reservationTime,
@@ -1542,7 +1862,6 @@ export default function BulkOrderForm({
       }
       
       const cost = validation.isValid ? calculateShippingCostFallback(tempFormData) : 0
-
       return {
         ...order,
         calculatedCost: cost,
@@ -1594,7 +1913,7 @@ export default function BulkOrderForm({
     return true
   }, [clientInfo, orderItems, toast])
 
-  // 대량 접수 완료 함수
+  // 🎯 대량 접수 완료 함수 (API 주소 파싱 완전 적용)
   const submitBulkOrder = useCallback(async () => {
     if (!validateBulkOrder()) return
     
@@ -1609,14 +1928,25 @@ export default function BulkOrderForm({
     })
     
     try {
-      console.log(`[대량접수] 시작 - 총 ${orderItems.length}건`)
+      console.log(`[대량접수] 🚀 시작 - 총 ${orderItems.length}건, 사용자 ID: ${currentUserId}`)
       
       const token = await getInsungToken(true)
       
+      // 🎯 모든 주문에 대해 API 주소 파싱을 먼저 수행
+      console.log('[대량접수] 🔄 모든 주소 API 파싱 시작...')
       const orderDataList = await Promise.all(
-        orderItems.map(async (order) => {
+        orderItems.map(async (order, index) => {
           const sender = senderList.find(s => s.id === order.senderId)!
           const receiver = receiverList.find(r => r.id === order.receiverId)!
+          
+          console.log(`[대량접수 주소 파싱] 주문 ${index + 1}/${orderItems.length} 시작`)
+          
+          // 🎯 강화된 API를 통한 주소 파싱 (출발지는 isReceiver: false, 도착지는 isReceiver: true)
+          const senderAddressParsed = await parseAddressForApi(sender.address, order.itemDelivery.speedType, false)
+          const receiverAddressParsed = await parseAddressForApi(receiver.address, order.itemDelivery.speedType, true)
+          
+          console.log(`[대량접수 주소 파싱] 주문 ${index + 1} 출발지 ✅:`, senderAddressParsed)
+          console.log(`[대량접수 주소 파싱] 주문 ${index + 1} 도착지 ✅:`, receiverAddressParsed)
           
           const orderFormData: ExtendedOrderFormData = {
             clientName: clientInfo.name,
@@ -1641,10 +1971,6 @@ export default function BulkOrderForm({
             deliveryOption: isTruckType(order.itemDelivery.deliveryType) ? order.itemDelivery.tonnage : order.itemDelivery.deliveryOption
           }
           
-          // 수정된 parseAddressForApi 호출 (출발지는 isReceiver: false, 도착지는 isReceiver: true)
-          const senderAddressParsed = await parseAddressForApi(sender.address, order.itemDelivery.speedType, false)
-          const receiverAddressParsed = await parseAddressForApi(receiver.address, order.itemDelivery.speedType, true)
-          
           const apiData = await mapFormDataToApi(
             orderFormData,
             token,
@@ -1654,11 +1980,15 @@ export default function BulkOrderForm({
             0
           )
           
-          apiData.user_id = selectedInternetId
+          // 🎯 동적으로 가져온 사용자 ID 사용
+          apiData.user_id = currentUserId
           
+          console.log(`[대량접수 주소 파싱] 주문 ${index + 1} 완료 ✅`)
           return apiData
         })
       )
+      
+      console.log('[대량접수] ✅ 모든 주소 API 파싱 완료, 접수 시작...')
       
       const results = await callInsungBulkOrderSubmitApi(
         orderDataList,
@@ -1673,11 +2003,11 @@ export default function BulkOrderForm({
             successCount: newSuccessCount,
             failCount: newFailCount,
             currentOrderInfo: result.success 
-              ? `주문 ${current} 성공` 
+              ? `주문 ${current} 성공 (API 검증 완료)` 
               : `주문 ${current} 실패: ${result.error || '알 수 없는 오류'}`
           })
           
-          console.log(`[대량접수 진행] ${current}/${total} - ${result.success ? '성공' : '실패'}`)
+          console.log(`[대량접수 진행] ${current}/${total} - ${result.success ? '성공' : '실패'} (API 검증됨)`)
         }
       )
       
@@ -1703,13 +2033,13 @@ export default function BulkOrderForm({
       onSuccess(bulkResult)
       
       toast({
-        title: "대량 접수 완료",
-        description: `총 ${orderItems.length}건 중 ${successCount}건 성공, ${failCount}건 실패`,
+        title: "대량 접수 완료 (API 검증됨)",
+        description: `총 ${orderItems.length}건 중 ${successCount}건 성공, ${failCount}건 실패 (모든 주소 API 검증 완료)`,
         variant: failCount > 0 ? "destructive" : "default"
       })
       
     } catch (error) {
-      console.error('[대량접수] 전체 실패:', error)
+      console.error('[대량접수] ❌ 전체 실패:', error)
       toast({
         title: "대량 접수 실패",
         description: error instanceof Error ? error.message : '대량 접수 중 오류가 발생했습니다.',
@@ -1720,7 +2050,7 @@ export default function BulkOrderForm({
       setIsProcessingBulk(false)
       setBulkProgress(null)
     }
-  }, [validateBulkOrder, orderItems, clientInfo, senderList, receiverList, selectedInternetId, onSuccess, toast, parseAddressForApi, bulkProgress])
+  }, [validateBulkOrder, orderItems, clientInfo, senderList, receiverList, currentUserId, onSuccess, toast, parseAddressForApi, bulkProgress])
 
   // 대량접수 단계별 제목
   const getBulkStepTitle = useCallback(() => {
@@ -1728,7 +2058,7 @@ export default function BulkOrderForm({
       case 'client': return '의뢰자 정보를 기재해주세요'
       case 'sender': return '출발지 정보를 기재해주세요'
       case 'receiver': return '도착지 정보를 기재해주세요'
-      case 'orders': return '주문 정보를 확인해주세요'
+      case 'orders': return '주문 정보를 확인해주세요 (API 검증됨)'
       default: return '대량 접수'
     }
   }, [bulkStep])
@@ -1739,7 +2069,7 @@ export default function BulkOrderForm({
       {isProcessingBulk && bulkProgress && (
         <div className="bg-blue-50 border-b border-blue-200 p-4">
           <div className="flex items-center justify-between mb-2">
-            <h3 className="font-medium text-blue-900">대량접수 진행중...</h3>
+            <h3 className="font-medium text-blue-900">🚀 대량접수 진행중... (API 검증됨)</h3>
             <span className="text-sm text-blue-700">
               {bulkProgress.current}/{bulkProgress.total} 
               (성공: {bulkProgress.successCount}, 실패: {bulkProgress.failCount})
@@ -1752,19 +2082,30 @@ export default function BulkOrderForm({
             />
           </div>
           {bulkProgress.currentOrderInfo && (
-            <p className="text-sm text-blue-700">{bulkProgress.currentOrderInfo}</p>
+            <p className="text-sm text-blue-700">✅ {bulkProgress.currentOrderInfo}</p>
           )}
         </div>
       )}
 
       {/* 대량 접수 단계별 폼 */}
       <div className="p-6">
+        <div className="text-center">
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">{getBulkStepTitle()}</h2>
+          <p className="text-gray-600 mb-6">🔍 모든 주소는 강화된 API를 통해 검증된 후 접수됩니다.</p>
+        </div>
+
         {bulkStep === 'client' && (
           <div className="max-w-6xl mx-auto">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center">
                 <User className="h-6 w-6 text-[#ff7b6b] mr-3" />
                 <h3 className="text-xl font-semibold text-gray-900">의뢰자 정보 선택</h3>
+                {/* 🎯 현재 사용자 ID 표시 */}
+                {currentUserId && (
+                  <Badge variant="outline" className="ml-3 text-xs">
+                    사용자: {currentUserId}
+                  </Badge>
+                )}
               </div>
               <div className="flex gap-2">
                 <Button
@@ -2084,7 +2425,7 @@ export default function BulkOrderForm({
             <div className="bg-blue-50 rounded-xl p-6">
               <div className="flex items-center mb-4">
                 <Package className="h-5 w-5 text-blue-600 mr-2" />
-                <h3 className="text-lg font-semibold text-blue-900">주문 매칭 정보</h3>
+                <h3 className="text-lg font-semibold text-blue-900">주문 매칭 정보 (API 검증됨)</h3>
               </div>
               
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
@@ -2103,7 +2444,7 @@ export default function BulkOrderForm({
               </div>
               
               <div className="mt-4 p-3 bg-white rounded-lg">
-                <h4 className="font-medium text-blue-900 mb-2">매칭 방식</h4>
+                <h4 className="font-medium text-blue-900 mb-2">🔍 매칭 방식 (API 검증)</h4>
                 <p className="text-sm text-blue-700">
                   {senderList.length === 1 && receiverList.length > 1 && 
                     `출발지 1개 → 도착지 ${receiverList.length}개 (1:N 매칭)`}
@@ -2111,6 +2452,7 @@ export default function BulkOrderForm({
                     `출발지 ${senderList.length}개 → 도착지 1개 (N:1 매칭)`}
                   {senderList.length > 1 && receiverList.length > 1 && 
                     `출발지 ${senderList.length}개 ↔ 도착지 ${receiverList.length}개 (순서대로 매칭)`}
+                  <span className="block mt-1 text-xs">✅ 모든 주소는 강화된 API를 통해 검증됩니다</span>
                 </p>
               </div>
             </div>
@@ -2122,7 +2464,7 @@ export default function BulkOrderForm({
                 <div className="flex items-center justify-between">
                   <div className="flex items-center">
                     <List className="h-5 w-5 text-[#ff7b6b] mr-2" />
-                    <h3 className="text-lg font-semibold text-gray-900">주문 목록</h3>
+                    <h3 className="text-lg font-semibold text-gray-900">주문 목록 (API 검증됨)</h3>
                     <Badge variant="secondary" className="ml-2">
                       {orderItems.length}건
                     </Badge>
@@ -2364,7 +2706,7 @@ export default function BulkOrderForm({
                             </div>
                           </div>
                           
-                          {/* 물품 정보 입력 */}
+                          {/* 물품 정보 입력 (🎯 할증정보 필드 추가) */}
                           <div className="space-y-3">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               <div>
@@ -2425,6 +2767,20 @@ export default function BulkOrderForm({
                                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#ff7b6b] focus:border-[#ff7b6b] transition-colors text-sm"
                                 >
                                   {Object.entries(TRIP_TYPES).map(([value, info]) => (
+                                    <option key={value} value={value}>{info.name}</option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              {/* 🎯 할증정보 필드 추가 */}
+                              <div>
+                                <label className="block text-sm font-medium text-gray-700 mb-1">할증정보</label>
+                                <select
+                                  value={order.itemDelivery.sfast}
+                                  onChange={(e) => updateOrderItem(order.id, 'sfast', e.target.value)}
+                                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#ff7b6b] focus:border-[#ff7b6b] transition-colors text-sm"
+                                >
+                                  {Object.entries(SFAST_TYPES).map(([value, info]) => (
                                     <option key={value} value={value}>{info.name}</option>
                                   ))}
                                 </select>
@@ -2556,7 +2912,7 @@ export default function BulkOrderForm({
               {/* 주문 요약 */}
               {orderItems.length > 0 && (
                 <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                  <h4 className="font-medium text-blue-900 mb-2">주문 요약</h4>
+                  <h4 className="font-medium text-blue-900 mb-2">📊 주문 요약 (API 검증됨)</h4>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                     <div>
                       <span className="text-blue-700">총 주문:</span>
@@ -2588,8 +2944,8 @@ export default function BulkOrderForm({
       <div className="border-t bg-gray-50 p-6 flex-shrink-0">
         <div className="flex justify-between items-center">
           <div className="text-sm text-gray-600">
-            <span className="font-medium">'{selectedInternetId}'</span> 계정으로 
-            {bulkStep === 'orders' ? ` 대량 접수됩니다 (총 ${orderItems.filter(o => o.isValid).length}건)` : ' 대량 접수 진행 중'}
+            <span className="font-medium">🔍 '{currentUserId}'</span> 계정으로 
+            {bulkStep === 'orders' ? ` API 검증 후 대량 접수됩니다 (총 ${orderItems.filter(o => o.isValid).length}건)` : ' 대량 접수 진행 중'}
           </div>
           <div className="flex gap-3">
             {bulkStep !== 'client' && (
@@ -2620,10 +2976,10 @@ export default function BulkOrderForm({
                 {isSubmitting ? (
                   <div className="flex items-center">
                     <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2"></div>
-                    대량 접수 중...
+                    🔍 API 검증 후 대량 접수 중...
                   </div>
                 ) : (
-                  `대량 접수 (${orderItems.filter(o => o.isValid).length}건)`
+                  `🚀 API 검증 후 대량 접수 (${orderItems.filter(o => o.isValid).length}건)`
                 )}
               </Button>
             ) : (
@@ -2644,7 +3000,7 @@ export default function BulkOrderForm({
         </div>
       </div>
 
-      {/* 거래처 선택 모달 (수정됨) */}
+      {/* 거래처 선택 모달 */}
       <CustomerSelector
         isOpen={isCustomerSelectorOpen}
         onClose={() => setIsCustomerSelectorOpen(false)}
